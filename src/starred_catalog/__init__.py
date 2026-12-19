@@ -1,0 +1,1 @@
+"""Public starred-repository catalog."""
