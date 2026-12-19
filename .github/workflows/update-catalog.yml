@@ -41,6 +41,7 @@ jobs:
       - name: Refresh catalog
         env:
           STARRED_AI_API_KEY: ${{ secrets.STARRED_AI_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [[ -z "$STARRED_AI_API_KEY" ]]; then
             echo "::error::Add the STARRED_AI_API_KEY repository Actions secret before the first refresh."

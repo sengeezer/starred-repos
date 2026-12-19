@@ -1,5 +1,6 @@
 import http.client
 import json
+import os
 import re
 from datetime import UTC, datetime
 from urllib.error import HTTPError
@@ -11,6 +12,15 @@ from .models import REPO_NAME, StarredRepo
 
 class GitHubAPIError(Exception):
     """The complete public star list could not be fetched."""
+
+
+def _github_request(url: str, accept: str) -> Request:
+    request = Request(url, headers={"Accept": accept})
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token:
+        # Only public endpoints are read; the token just raises the shared-runner rate limit.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    return request
 
 
 def _parse_star(entry: object) -> StarredRepo | None:
@@ -94,7 +104,7 @@ def fetch_public_stars(username: str) -> list[StarredRepo]:
             raise GitHubAPIError("Repeated GitHub pagination link")
         seen_pages.add(url)
         try:
-            request = Request(url, headers={"Accept": "application/vnd.github.star+json"})
+            request = _github_request(url, "application/vnd.github.star+json")
             with urlopen(request, timeout=30) as response:
                 if response.status != 200:
                     raise GitHubAPIError(f"GitHub stars request returned HTTP {response.status}")
@@ -124,9 +134,8 @@ def fetch_public_stars(username: str) -> list[StarredRepo]:
 def fetch_readme_excerpt(name: str) -> str | None:
     if not REPO_NAME.fullmatch(name) or name.split("/")[1] in {".", ".."}:
         raise GitHubAPIError("Invalid repository name for README lookup")
-    request = Request(
-        f"https://api.github.com/repos/{name}/readme",
-        headers={"Accept": "application/vnd.github.raw+json"},
+    request = _github_request(
+        f"https://api.github.com/repos/{name}/readme", "application/vnd.github.raw+json"
     )
     try:
         with urlopen(request, timeout=15) as response:

@@ -70,6 +70,21 @@ def test_valid_empty_first_page(monkeypatch):
     assert fetch_public_stars("example") == []
 
 
+def test_uses_workflow_token_for_rate_limit_headroom_when_present(monkeypatch):
+    seen = []
+
+    def request(req, **kwargs):
+        seen.append(req.unredirected_hdrs.get("Authorization"))
+        return Response(b"[]")
+
+    monkeypatch.setattr(github_api, "urlopen", request)
+    monkeypatch.setenv("GITHUB_TOKEN", "workflow-token")
+    fetch_public_stars("example")
+    monkeypatch.delenv("GITHUB_TOKEN")
+    fetch_public_stars("example")
+    assert seen == ["Bearer workflow-token", None]
+
+
 @pytest.mark.parametrize("status", [403, 500])
 def test_http_errors_fail_explicitly(monkeypatch, status):
     def request(req, **kwargs):
@@ -138,6 +153,7 @@ def test_unrecognized_visibility_fails_instead_of_dropping(monkeypatch, visibili
 
 
 def test_readme_excerpt_is_bounded_and_omits_code_fences(monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     def request(req, **kwargs):
         assert req.full_url == "https://api.github.com/repos/owner/repo/readme"
         assert not req.has_header("Authorization")
