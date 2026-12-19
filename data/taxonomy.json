@@ -1,0 +1,4 @@
+{
+  "types": ["tool", "library", "skill", "book", "tutorial", "dataset", "project", "other"],
+  "subjects": ["AI", "programming", "web", "data", "infrastructure", "design", "security", "productivity", "other"]
+}

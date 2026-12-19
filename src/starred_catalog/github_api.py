@@ -103,3 +103,36 @@ def fetch_public_stars(username: str) -> list[StarredRepo]:
                 repos[key] = repo
         url = next_url
     return list(repos.values())
+
+
+def fetch_readme_excerpt(name: str) -> str | None:
+    if not REPO_NAME.fullmatch(name) or name.split("/")[1] in {".", ".."}:
+        raise GitHubAPIError("Invalid repository name for README lookup")
+    request = Request(
+        f"https://api.github.com/repos/{name}/readme",
+        headers={"Accept": "application/vnd.github.raw+json"},
+    )
+    try:
+        with urlopen(request, timeout=15) as response:
+            if response.status != 200:
+                raise GitHubAPIError(f"GitHub README request returned HTTP {response.status}")
+            text = response.read(8192).decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise GitHubAPIError(f"GitHub README request returned HTTP {exc.code}") from exc
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise GitHubAPIError("GitHub README response could not be read") from exc
+
+    lines = []
+    fence = None
+    for line in text.splitlines():
+        marker = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
+        if fence is not None:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = None
+        elif marker:
+            fence = marker[1]
+        elif not line.startswith(("    ", "\t")):
+            lines.append(line)
+    return "\n".join(lines).strip()[:2000] or None

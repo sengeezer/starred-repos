@@ -5,7 +5,7 @@ from urllib.error import HTTPError
 import pytest
 
 from starred_catalog import github_api
-from starred_catalog.github_api import GitHubAPIError, fetch_public_stars
+from starred_catalog.github_api import GitHubAPIError, fetch_public_stars, fetch_readme_excerpt
 
 
 def star(name, **fields):
@@ -103,3 +103,30 @@ def test_unexpected_empty_later_page_is_not_partial_success(monkeypatch):
     monkeypatch.setattr(github_api, "urlopen", lambda *a, **kw: next(pages))
     with pytest.raises(GitHubAPIError, match="empty"):
         fetch_public_stars("example")
+
+
+def test_readme_excerpt_is_bounded_and_omits_code_fences(monkeypatch):
+    def request(req, **kwargs):
+        assert req.full_url == "https://api.github.com/repos/owner/repo/readme"
+        assert not req.has_header("Authorization")
+        assert req.get_header("Accept") == "application/vnd.github.raw+json"
+        return Response(b"# Tool\n\n```python\nsecretlike()\n```\n\n      indented()\n\n" + b"text " * 5000)
+
+    monkeypatch.setattr(github_api, "urlopen", request)
+    excerpt = fetch_readme_excerpt("owner/repo")
+    assert excerpt.startswith("# Tool\n")
+    assert "secretlike" not in excerpt and "indented()" not in excerpt
+    assert len(excerpt) <= 2_000
+
+
+@pytest.mark.parametrize("status", [404, 403])
+def test_only_missing_readme_is_optional(monkeypatch, status):
+    def request(req, **kwargs):
+        raise HTTPError(req.full_url, status, "error", {}, None)
+
+    monkeypatch.setattr(github_api, "urlopen", request)
+    if status == 404:
+        assert fetch_readme_excerpt("owner/repo") is None
+    else:
+        with pytest.raises(GitHubAPIError, match="403"):
+            fetch_readme_excerpt("owner/repo")
