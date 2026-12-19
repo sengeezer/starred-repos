@@ -1,0 +1,81 @@
+name: Refresh starred catalog
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: starred-catalog-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Run Python tests
+        run: |
+          python -m pip install -e '.[test]'
+          python -m pytest tests/python -q
+      - name: Run client and browser tests
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+      - name: Refresh catalog
+        env:
+          STARRED_AI_API_KEY: ${{ secrets.STARRED_AI_API_KEY }}
+        run: |
+          if [[ -z "$STARRED_AI_API_KEY" ]]; then
+            echo "::error::Add the STARRED_AI_API_KEY repository Actions secret before the first refresh."
+            exit 1
+          fi
+          python scripts/sync_catalog.py
+      - name: Persist complete catalog state
+        run: |
+          git fetch --no-tags origin "$GITHUB_REF"
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse FETCH_HEAD)" ]]; then
+            echo "::error::The default branch changed during refresh; retry from the latest revision."
+            exit 1
+          fi
+          git add -- data/catalog.json
+          if ! git diff --cached --quiet -- data/catalog.json; then
+            git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                commit -m 'chore: refresh starred catalog'
+            git push origin "HEAD:$GITHUB_REF"
+          fi
+      - name: Upload validated site
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Publish GitHub Pages
+        id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
