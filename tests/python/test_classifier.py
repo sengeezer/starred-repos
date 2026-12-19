@@ -73,6 +73,7 @@ def test_provider_places_only_public_inputs_in_data_and_validates_response(monke
 
 def test_refusal_from_routed_model_fails_classification(monkeypatch):
     monkeypatch.setenv("STARRED_AI_API_KEY", "test-only")
+    monkeypatch.setattr(classifier.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(classifier, "urlopen", lambda *a, **kw: io.BytesIO(json.dumps({
         "status": "completed",
         "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}],
@@ -141,3 +142,27 @@ def test_retries_are_bounded(monkeypatch):
     with pytest.raises(ClassificationError, match="503"):
         classify(REPO, TAXONOMY)
     assert len(calls) == 3
+
+
+def _body(text):
+    return json.dumps({"status": "completed", "output": [{"type": "message", "content": [
+        {"type": "output_text", "text": text}]}]}).encode()
+
+
+def test_schema_violating_model_output_is_retried(monkeypatch):
+    calls = _scripted(monkeypatch, [_body('{"types":["tool"],"subjects":[]}'), OK_BODY])
+    assert classify(REPO, TAXONOMY) == Classification(["tool"], ["AI"])
+    assert len(calls) == 2
+
+
+def test_persistently_invalid_model_output_fails_after_bounded_retries(monkeypatch):
+    calls = _scripted(monkeypatch, [_body('{"types":["unknown"],"subjects":["AI"]}')] * 5)
+    with pytest.raises(ClassificationError, match="Unknown types"):
+        classify(REPO, TAXONOMY)
+    assert len(calls) == 3
+
+
+def test_repeated_labels_from_model_are_deduplicated(monkeypatch):
+    calls = _scripted(monkeypatch, [_body('{"types":["tool","tool"],"subjects":["web","AI","web"]}')])
+    assert classify(REPO, TAXONOMY) == Classification(["tool"], ["web", "AI"])
+    assert len(calls) == 1

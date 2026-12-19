@@ -94,7 +94,13 @@ def test_failed_refresh_leaves_both_prior_files_unchanged(catalog, monkeypatch, 
     monkeypatch.setattr(sync, "classify", classify)
     with pytest.raises((GitHubAPIError, ClassificationError)):
         sync.sync_catalog("example", state, out)
-    assert (state.read_bytes(), out.read_bytes()) == original
+    assert out.read_bytes() == original[1]
+    if failure == "classifier":
+        cached = json.loads(state.read_text())["repositories"]
+        assert cached["owner/a"] == json.loads(original[0])["repositories"]["owner/a"]
+        assert "owner/c" not in cached
+    else:
+        assert state.read_bytes() == original[0]
 
 
 def test_truncated_pagination_preserves_prior_files(catalog, monkeypatch):
@@ -174,3 +180,36 @@ def test_classifies_new_repositories_concurrently(catalog, monkeypatch):
     monkeypatch.setattr(sync, "classify", classify)
     assert sync.sync_catalog("example", state, out).classified == 2
     assert [r["full_name"] for r in json.loads(out.read_text())["repositories"]] == ["owner/a", "owner/b"]
+
+
+def test_failed_classification_keeps_completed_labels_for_reuse_without_publishing(catalog, monkeypatch):
+    state, out = catalog
+    monkeypatch.setattr(sync, "fetch_public_stars", lambda username: [repo("old")])
+    monkeypatch.setattr(sync, "classify", lambda *a, **kw: Classification(["skill"], ["web"]))
+    sync.sync_catalog("example", state, out)
+    published = out.read_bytes()
+
+    stars = [repo("old"), repo("done"), repo("bad")]
+    calls = []
+
+    def classify(entry, taxonomy, *, readme):
+        calls.append(entry.full_name)
+        if entry.full_name == "owner/bad":
+            raise ClassificationError("invalid model output")
+        return Classification(["tool"], ["AI"])
+
+    monkeypatch.setattr(sync, "fetch_public_stars", lambda username: stars)
+    monkeypatch.setattr(sync, "classify", classify)
+    with pytest.raises(ClassificationError, match="owner/bad"):
+        sync.sync_catalog("example", state, out)
+    assert out.read_bytes() == published
+    cached = json.loads(state.read_text())["repositories"]
+    assert set(cached) == {"owner/old", "owner/done"}
+
+    calls.clear()
+    monkeypatch.setattr(sync, "classify", lambda entry, *a, **kw: calls.append(entry.full_name)
+                        or Classification(["tool"], ["AI"]))
+    summary = sync.sync_catalog("example", state, out)
+    assert calls == ["owner/bad"]
+    assert summary.classified == 1
+    assert len(json.loads(out.read_text())["repositories"]) == 3

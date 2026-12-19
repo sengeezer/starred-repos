@@ -39,6 +39,7 @@ jobs:
           npx playwright install --with-deps chromium
           npm run test:e2e
       - name: Refresh catalog
+        id: refresh
         env:
           STARRED_AI_API_KEY: ${{ secrets.STARRED_AI_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -48,7 +49,11 @@ jobs:
             exit 1
           fi
           python scripts/sync_catalog.py
-      - name: Persist complete catalog state
+      - name: Persist catalog state
+        # Also runs after a failed refresh so paid classifications are reused; the site is not deployed then.
+        if: ${{ !cancelled() && (steps.refresh.outcome == 'success' || steps.refresh.outcome == 'failure') }}
+        env:
+          REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
         run: |
           git fetch --no-tags origin "$GITHUB_REF"
           if [[ "$(git rev-parse HEAD)" != "$(git rev-parse FETCH_HEAD)" ]]; then
@@ -59,7 +64,7 @@ jobs:
           if ! git diff --cached --quiet -- data/catalog.json; then
             git -c user.name='github-actions[bot]' \
                 -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-                commit -m 'chore: refresh starred catalog'
+                commit -m "$([[ "$REFRESH_OUTCOME" == success ]] && echo 'chore: refresh starred catalog' || echo 'chore: keep labels from failed refresh')"
             git push origin "HEAD:$GITHUB_REF"
           fi
       - name: Upload validated site

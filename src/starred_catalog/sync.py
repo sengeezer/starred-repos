@@ -78,6 +78,26 @@ def _validated(repo: StarredRepo, labels: object, taxonomy: Taxonomy):
         raise ClassificationError(f"{repo.full_name}: {exc}") from exc
 
 
+def _save_partial_state(state_path: Path, previous: dict, entries: list, generated: dict) -> None:
+    """Keep paid classifications for reuse after a failed run; the published site is left untouched."""
+    if not generated:
+        return
+    cache = dict(previous)
+    for key, repo, fingerprint, _ in entries:
+        if key in generated:
+            metadata = asdict(repo)
+            metadata["topics"] = sorted(repo.topics)
+            cache[key] = {"fingerprint": fingerprint, "labels": asdict(generated[key]), "repository": metadata}
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=state_path.parent, prefix=f".{state_path.name}.", delete=False
+    ) as handle:
+        temp = Path(handle.name)
+        json.dump({"repositories": cache}, handle, ensure_ascii=False, indent=2, sort_keys=True)
+        handle.write("\n")
+    os.replace(temp, state_path)
+
+
 def sync_catalog(username: str, state_path: Path, output_path: Path) -> SyncSummary:
     taxonomy = load_taxonomy(state_path.with_name("taxonomy.json"))
     overrides = load_overrides(state_path.with_name("overrides.json"), taxonomy)
@@ -121,6 +141,13 @@ def sync_catalog(username: str, state_path: Path, output_path: Path) -> SyncSumm
                     generated[key] = _validated(repo, result, taxonomy)
             except BaseException:
                 pool.shutdown(wait=True, cancel_futures=True)
+                for future, key in futures.items():
+                    if key not in generated and future.done() and not future.cancelled() and future.exception() is None:
+                        try:
+                            generated[key] = validate_classification(asdict(future.result()), taxonomy)
+                        except ClassificationError:
+                            pass
+                _save_partial_state(state_path, previous, entries, generated)
                 raise
 
     current = {}

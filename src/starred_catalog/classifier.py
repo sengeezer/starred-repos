@@ -171,29 +171,51 @@ def classify(repo: StarredRepo, taxonomy: Taxonomy, *, readme: str | None = None
     body = json.dumps(payload).encode()
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            result = _send(body, key)
-            break
-        except _TransientError as exc:
-            if attempt == ATTEMPTS:
+            # Routed providers may only treat the schema as a hint, so invalid output is retried too.
+            return _labels_from(_send(body, key), taxonomy)
+        except ClassificationError as exc:
+            if not isinstance(exc, (_TransientError, _InvalidOutputError)) or attempt == ATTEMPTS:
                 raise ClassificationError(str(exc)) from exc
             time.sleep(2 ** attempt)
+    raise AssertionError("unreachable")
 
+
+class _InvalidOutputError(ClassificationError):
+    """The model answered, but not with usable labels."""
+
+
+def _dedupe(value: object) -> object:
+    if isinstance(value, dict):
+        return {
+            facet: list(dict.fromkeys(labels))
+            if facet in FACETS and isinstance(labels, list) and all(isinstance(label, str) for label in labels)
+            else labels
+            for facet, labels in value.items()
+        }
+    return value
+
+
+def _labels_from(result: dict, taxonomy: Taxonomy) -> Classification:
     output = result.get("output")
     if not isinstance(output, list):
-        raise ClassificationError("OpenRouter classification is missing output")
+        raise _InvalidOutputError("OpenRouter classification is missing output")
     texts = []
     for message in output:
         if not isinstance(message, dict):
-            raise ClassificationError("Invalid OpenRouter classification output")
+            raise _InvalidOutputError("Invalid OpenRouter classification output")
         if message.get("type") != "message":
             continue
         content = message.get("content")
         if not isinstance(content, list):
-            raise ClassificationError("Missing OpenRouter classification message content")
+            raise _InvalidOutputError("Missing OpenRouter classification message content")
         for part in content:
             if not isinstance(part, dict) or part.get("type") != "output_text" or not isinstance(part.get("text"), str):
-                raise ClassificationError("OpenRouter classification did not return plain JSON text")
+                raise _InvalidOutputError("OpenRouter classification did not return plain JSON text")
             texts.append(part["text"])
     if len(texts) != 1:
-        raise ClassificationError("Expected one OpenRouter classification result")
-    return parse_classification(texts[0], taxonomy)
+        raise _InvalidOutputError("Expected one OpenRouter classification result")
+    try:
+        value = json.loads(texts[0], object_pairs_hook=_unique_object)
+        return validate_classification(_dedupe(value), taxonomy)
+    except (ValueError, ClassificationError) as exc:
+        raise _InvalidOutputError(f"Classifier returned unusable labels: {exc}") from exc
