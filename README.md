@@ -9,18 +9,23 @@ and independent multi-select filters by type and subject.
 
 1. On the default branch, check **Settings → Pages → Build and deployment → Source** is set to
    **GitHub Actions**.
-2. Create an API key in a billing-enabled [OpenAI project](https://platform.openai.com/api-keys)
+2. Create an [OpenRouter API key](https://openrouter.ai/settings/keys) on an account with credits
    and add it directly in [repository Actions secrets](https://github.com/sengeezer/starred-repos/settings/secrets/actions)
    as `STARRED_AI_API_KEY`. Do not put the key in source, an issue, or a chat.
 3. In [Actions](https://github.com/sengeezer/starred-repos/actions), choose **Refresh starred catalog → Run workflow**
    on the default branch.
 
-The classifier uses [OpenAI GPT‑5.6 Luna](https://developers.openai.com/api/docs/models/gpt-5.6-luna)
-with structured outputs and no reasoning effort. At $0.20 per million input tokens and
-$1.20 per million output tokens, the initial ~768 repositories are estimated to cost
-**$0.12–$0.25** at 500–1,000 input and 50–100 output tokens each. Each 100 new or changed
-repositories cost an estimated **$0.016–$0.032**. Unchanged classification inputs are reused
-without a model call. These estimates exclude retries and any provider funding minimum.
+The classifier calls OpenRouter's Responses API (`https://openrouter.ai/api/v1/responses`) with the
+[Auto Router](https://openrouter.ai/docs/guides/routing/routers/auto-router) (`openrouter/auto`) and a
+strict JSON-schema [structured output](https://openrouter.ai/docs/guides/features/structured-outputs).
+Requests set the router's `low` cost tier and `require_parameters`, so they only go to providers
+that support structured output. Output, including any reasoning, is capped at 2,048 tokens per repository.
+Up to 8 repositories are classified in parallel. Rate limits, provider errors, timeouts, and cut-off
+responses are retried up to three times before the run fails without publishing anything.
+Because the router chooses the model for each request, the cost depends on which models it picks. Check the
+selected models and spend in the [OpenRouter activity page](https://openrouter.ai/activity) after the
+first run. Unchanged classification inputs reuse their saved labels without another model call. A spending limit on the
+key is a sensible safeguard.
 Only public repository metadata and, for entries lacking a description and topics, a bounded
 public README excerpt are sent for classification. README excerpts are not stored in the catalog.
 

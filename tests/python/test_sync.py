@@ -158,3 +158,19 @@ def test_complete_sync_atomically_replaces_existing_catalog_files(catalog, monke
         sync.sync_catalog("example", state, out)
         assert b"owner/b" not in old_state.read() + old_out.read()
         assert b"owner/b" in state.read_bytes() and b"owner/b" in out.read_bytes()
+
+
+def test_classifies_new_repositories_concurrently(catalog, monkeypatch):
+    import threading
+
+    state, out = catalog
+    barrier = threading.Barrier(2, timeout=5)
+
+    def classify(entry, taxonomy, *, readme):
+        barrier.wait()
+        return Classification(["tool"], ["AI"])
+
+    monkeypatch.setattr(sync, "fetch_public_stars", lambda username: [repo("a"), repo("b")])
+    monkeypatch.setattr(sync, "classify", classify)
+    assert sync.sync_catalog("example", state, out).classified == 2
+    assert [r["full_name"] for r in json.loads(out.read_text())["repositories"]] == ["owner/a", "owner/b"]

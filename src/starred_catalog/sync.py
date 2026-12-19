@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -14,6 +15,8 @@ from .classifier import (
 from .github_api import GitHubAPIError, fetch_public_stars, fetch_readme_excerpt
 from .models import StarredRepo
 from .overrides import apply_overrides, load_overrides
+
+CLASSIFY_WORKERS = 8
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,13 @@ def _write_catalogs(state_path: Path, state: dict, output_path: Path, output: di
             os.replace(temp, path)
 
 
+def _validated(repo: StarredRepo, labels: object, taxonomy: Taxonomy):
+    try:
+        return validate_classification(labels, taxonomy)
+    except ClassificationError as exc:
+        raise ClassificationError(f"{repo.full_name}: {exc}") from exc
+
+
 def sync_catalog(username: str, state_path: Path, output_path: Path) -> SyncSummary:
     taxonomy = load_taxonomy(state_path.with_name("taxonomy.json"))
     overrides = load_overrides(state_path.with_name("overrides.json"), taxonomy)
@@ -80,21 +90,43 @@ def sync_catalog(username: str, state_path: Path, output_path: Path) -> SyncSumm
         (repo, fetch_readme_excerpt(repo.full_name) if not (repo.description or repo.topics) else None)
         for repo in repos
     ]
-    current = {}
-    site_repos = []
-    classified = 0
+    entries = []
+    pending = {}
     for repo, readme in sources:
         key = repo.full_name.lower()
         fingerprint = _fingerprint(repo, readme, taxonomy)
         cached = previous.get(key)
-        try:
-            if cached is not None and cached["fingerprint"] == fingerprint:
-                labels = validate_classification(cached["labels"], taxonomy)
-            else:
-                labels = validate_classification(asdict(classify(repo, taxonomy, readme=readme)), taxonomy)
-                classified += 1
-        except ClassificationError as exc:
-            raise ClassificationError(f"{repo.full_name}: {exc}") from exc
+        labels = None
+        if cached is not None and cached["fingerprint"] == fingerprint:
+            labels = _validated(repo, cached["labels"], taxonomy)
+        else:
+            pending[key] = (repo, readme)
+        entries.append((key, repo, fingerprint, labels))
+
+    generated = {}
+    if pending:
+        with ThreadPoolExecutor(max_workers=CLASSIFY_WORKERS) as pool:
+            futures = {
+                pool.submit(classify, repo, taxonomy, readme=readme): key
+                for key, (repo, readme) in pending.items()
+            }
+            try:
+                for future in as_completed(futures):
+                    key = futures[future]
+                    repo = pending[key][0]
+                    try:
+                        result = asdict(future.result())
+                    except ClassificationError as exc:
+                        raise ClassificationError(f"{repo.full_name}: {exc}") from exc
+                    generated[key] = _validated(repo, result, taxonomy)
+            except BaseException:
+                pool.shutdown(wait=True, cancel_futures=True)
+                raise
+
+    current = {}
+    site_repos = []
+    for key, repo, fingerprint, labels in entries:
+        labels = labels or generated[key]
         metadata = asdict(repo)
         metadata["topics"] = sorted(repo.topics)
         current[key] = {"fingerprint": fingerprint, "labels": asdict(labels), "repository": metadata}
@@ -112,6 +144,6 @@ def sync_catalog(username: str, state_path: Path, output_path: Path) -> SyncSumm
         updated=updated,
         removed=len(previous.keys() - current.keys()),
         unchanged=len(common) - updated,
-        classified=classified,
+        classified=len(generated),
         updated_at=updated_at,
     )
