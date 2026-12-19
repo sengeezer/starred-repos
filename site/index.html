@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="description" content="Search and browse sengeezer's public GitHub stars by type or subject.">
+    <title>Starred repositories</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <header>
+      <p class="eyebrow">Public GitHub stars</p>
+      <h1>Starred repositories</h1>
+      <p class="subtitle">Browse <a href="https://github.com/sengeezer?tab=stars">sengeezer's GitHub stars</a> by type or subject.</p>
+      <p id="refresh" hidden>Last refreshed: <time id="updated-at"></time></p>
+    </header>
+    <main>
+      <noscript><p>Enable JavaScript to browse the catalog.</p></noscript>
+      <p id="loading" role="status">Loading catalog&hellip;</p>
+      <p id="error" role="alert" hidden>Could not load the catalog. Reload the page to try again.</p>
+      <section id="controls" aria-label="Catalog filters" hidden>
+        <div class="search-row">
+          <label class="search">
+            Search repositories
+            <input id="query" type="search" placeholder="Name, topic, language, or label" autocomplete="off">
+          </label>
+          <label>
+            Sort by
+            <select id="sort">
+              <option value="recent">Recently starred</option>
+              <option value="name">Name</option>
+              <option value="stars">Star count</option>
+            </select>
+          </label>
+        </div>
+        <div class="facets">
+          <fieldset><legend>Type</legend><div id="types" class="options"></div></fieldset>
+          <fieldset><legend>Subject</legend><div id="subjects" class="options"></div></fieldset>
+        </div>
+        <div id="active" class="active-filters" hidden aria-label="Active filters">
+          <div id="chips" class="chips"></div>
+          <button id="clear" type="button">Clear filters</button>
+        </div>
+      </section>
+      <section aria-label="Catalog results">
+        <p id="result-count" role="status"></p>
+        <div id="no-results" hidden>
+          <p>No repositories match your filters.</p>
+          <button id="reset" type="button">Reset search and filters</button>
+        </div>
+        <p id="empty-catalog" hidden>No public repositories have been starred yet.</p>
+        <div id="results" class="results"></div>
+      </section>
+    </main>
+  </body>
+</html>
