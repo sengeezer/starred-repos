@@ -105,6 +105,38 @@ def test_unexpected_empty_later_page_is_not_partial_success(monkeypatch):
         fetch_public_stars("example")
 
 
+@pytest.mark.parametrize("link", [
+    '<https://api.github.com/user/1/starred?per_page=100&page=8>; rel="last"',
+    '<https://api.github.com/user/1/starred?per_page=100&page=2>; rel=next',
+    'garbage, <https://api.github.com/user/1/starred?page=2>; rel="next"',
+    '<https://api.github.com/user/1/starred?page=2>; rel="next", <https://api.github.com/user/1/starred?page=3>; rel="next"',
+])
+def test_malformed_or_contradictory_pagination_fails_closed(monkeypatch, link):
+    monkeypatch.setattr(github_api, "urlopen",
+                        lambda *a, **kw: Response(json.dumps([star("first")]).encode(), link))
+    with pytest.raises(GitHubAPIError, match="pagination"):
+        fetch_public_stars("example")
+
+
+def test_final_page_with_first_and_prev_links_is_complete(monkeypatch):
+    first = "https://api.github.com/users/example/starred?per_page=100"
+    last = "https://api.github.com/user/1/starred?per_page=100&page=2"
+    pages = {
+        first: Response(json.dumps([star("one")]).encode(), f'<{last}>; rel="next", <{last}>; rel="last"'),
+        last: Response(json.dumps([star("two")]).encode(), f'<{first}>; rel="first", <{first}>; rel="prev"'),
+    }
+    monkeypatch.setattr(github_api, "urlopen", lambda req, **kw: pages.pop(req.full_url))
+    assert [r.full_name for r in fetch_public_stars("example")] == ["owner/one", "owner/two"]
+
+
+@pytest.mark.parametrize("visibility", ["secret", None, 3])
+def test_unrecognized_visibility_fails_instead_of_dropping(monkeypatch, visibility):
+    monkeypatch.setattr(github_api, "urlopen", lambda *a, **kw: Response(
+        json.dumps([star("ok"), star("odd", visibility=visibility)]).encode()))
+    with pytest.raises(GitHubAPIError, match="visibility"):
+        fetch_public_stars("example")
+
+
 def test_readme_excerpt_is_bounded_and_omits_code_fences(monkeypatch):
     def request(req, **kwargs):
         assert req.full_url == "https://api.github.com/repos/owner/repo/readme"

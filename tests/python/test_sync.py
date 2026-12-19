@@ -97,6 +97,29 @@ def test_failed_refresh_leaves_both_prior_files_unchanged(catalog, monkeypatch, 
     assert (state.read_bytes(), out.read_bytes()) == original
 
 
+def test_truncated_pagination_preserves_prior_files(catalog, monkeypatch):
+    import io
+    from starred_catalog import github_api
+
+    state, out = catalog
+    monkeypatch.setattr(sync, "fetch_public_stars", lambda username: [repo("a"), repo("b")])
+    monkeypatch.setattr(sync, "classify", lambda *a, **kw: Classification(["tool"], ["AI"]))
+    sync.sync_catalog("example", state, out)
+    original = state.read_bytes(), out.read_bytes()
+
+    page = io.BytesIO(json.dumps([{"starred_at": "2026-01-01T00:00:00Z", "repo": {
+        "full_name": "owner/a", "html_url": "https://github.com/owner/a", "private": False,
+        "visibility": "public", "topics": ["ai"], "description": "x", "language": None, "stargazers_count": 1,
+    }}]).encode())
+    page.status = 200
+    page.headers = {"Link": '<https://api.github.com/user/1/starred?per_page=100&page=8>; rel="last"'}
+    monkeypatch.setattr(sync, "fetch_public_stars", github_api.fetch_public_stars)
+    monkeypatch.setattr(github_api, "urlopen", lambda *a, **kw: page)
+    with pytest.raises(GitHubAPIError):
+        sync.sync_catalog("example", state, out)
+    assert (state.read_bytes(), out.read_bytes()) == original
+
+
 def test_readme_used_only_for_sparse_metadata_and_hashes_the_excerpt(catalog, monkeypatch):
     state, out = catalog
     monkeypatch.setattr(sync, "fetch_public_stars", lambda username: [

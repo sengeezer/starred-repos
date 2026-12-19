@@ -20,7 +20,10 @@ def _parse_star(entry: object) -> StarredRepo | None:
     private = repo.get("private")
     if type(private) is not bool:
         raise GitHubAPIError("Missing repository privacy flag")
-    if private or repo.get("visibility", "public") != "public":
+    visibility = repo.get("visibility", "private" if private else "public")
+    if visibility not in {"public", "private", "internal"}:
+        raise GitHubAPIError("Unrecognized repository visibility")
+    if private or visibility != "public":
         return None
 
     name = repo.get("full_name")
@@ -51,19 +54,32 @@ def _parse_star(entry: object) -> StarredRepo | None:
     return StarredRepo(name, url, description, topics, language, stars, timestamp)
 
 
-def _next_page(link: str, start_path: str) -> str | None:
-    candidates = re.findall(r'<([^>]+)>;\s*rel="next"', link)
-    if not candidates and 'rel="next"' not in link:
+def _parse_links(link: str) -> dict[str, str]:
+    links = {}
+    if not link.strip():
+        return links
+    for part in link.split(","):
+        match = re.fullmatch(r'\s*<([^<>\s]+)>\s*;\s*rel="([a-z]+)"\s*', part)
+        if not match or match[2] in links:
+            raise GitHubAPIError("Malformed GitHub pagination link")
+        links[match[2]] = match[1]
+    return links
+
+
+def _next_page(link: str, current: str, start_path: str) -> str | None:
+    links = _parse_links(link)
+    next_url = links.get("next")
+    if next_url is None:
+        if links.get("last", current) != current:
+            raise GitHubAPIError("GitHub pagination ended before the last page")
         return None
-    if len(candidates) != 1:
-        raise GitHubAPIError("Malformed GitHub pagination link")
-    url = urlsplit(candidates[0])
+    url = urlsplit(next_url)
     if (
         url.scheme != "https" or url.netloc != "api.github.com" or url.fragment
         or not (url.path == start_path or re.fullmatch(r"/user/[0-9]+/starred", url.path))
     ):
         raise GitHubAPIError("Unexpected GitHub pagination target")
-    return candidates[0]
+    return next_url
 
 
 def fetch_public_stars(username: str) -> list[StarredRepo]:
@@ -84,7 +100,7 @@ def fetch_public_stars(username: str) -> list[StarredRepo]:
                     raise GitHubAPIError(f"GitHub stars request returned HTTP {response.status}")
                 page = json.load(response)
                 link = response.headers.get("Link", "")
-            next_url = _next_page(link, path)
+            next_url = _next_page(link, url, path)
         except HTTPError as exc:
             raise GitHubAPIError(f"GitHub stars request returned HTTP {exc.code}") from exc
         except (OSError, http.client.HTTPException, ValueError) as exc:
